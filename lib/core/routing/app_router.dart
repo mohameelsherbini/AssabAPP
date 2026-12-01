@@ -1,5 +1,9 @@
 // ignore_for_file: unused_import
 
+import 'package:dio/dio.dart';
+import 'package:assab/core/helpers/shared_preferences_helper.dart';
+import 'package:assab/core/network/api_endpoints.dart';
+import 'package:assab/core/widgets/app_startup_error_widget.dart';
 import 'package:assab/core/cubits/add_item/add_item_cubit.dart';
 import 'package:assab/core/cubits/media/media_cubit.dart';
 import 'package:assab/core/cubits/switch_button/switch_button_cubit.dart';
@@ -125,6 +129,8 @@ import '../../features/custody/presentation/screens/custody_balance_trend_state.
 import '../../features/custody/presentation/screens/custody_handover_to_cashier_details_screen.dart';
 import '../../features/custody/presentation/screens/custody_request_success_screen.dart';
 import '../../features/custody/presentation/screens/custody_screen.dart';
+import '../../features/custody/presentation/cubit/get_personal_balance_transactions/get_personal_balance_transactions_cubit.dart';
+import '../../features/custody/presentation/widgets/see_all_personal_custody_activities.dart';
 import '../../features/fixed_assets/data/models/fixed_assets_search_response.dart';
 import '../../features/fixed_assets/domain/enums/fixed_assets_handover_status_filter_enum.dart';
 import '../../features/fixed_assets/domain/strategies/fixed_assets_transfer_types_strategy.dart';
@@ -228,6 +234,7 @@ import '../../features/shift_module_features/shift_management/presentation/logic
 import '../../features/shift_module_features/shift_management/presentation/ui/arguments/shift_arguments.dart';
 import '../../features/shift_module_features/shift_management/presentation/ui/screens/cashier_shifts_screen.dart';
 import '../../features/shift_module_features/shift_management/presentation/ui/screens/cashiers_management_screen.dart';
+import '../../features/shift_module_features/shift_management/presentation/ui/screens/dated_shift_assignment_screen.dart';
 import '../../features/shift_module_features/shift_management/presentation/ui/screens/end_shift_with_handover_screen.dart';
 import '../../features/shift_module_features/shift_management/presentation/ui/screens/handover_only_screen.dart';
 import '../../features/shift_module_features/shift_management/presentation/ui/screens/reassign_shift_with_handover_screen.dart';
@@ -305,6 +312,10 @@ class AppRouter {
     final userType = UserTypeService.getSavedUserType();
 
     if (AuthService.isLoggedInVal && userType != null) {
+      UserTypeService.setUserType(
+        strategy: UserTypeService.strategyFor(userType),
+        userType: userType,
+      );
       switch (userType) {
         case UserType.branchManager:
           return _branchManagerMainScreenRoute(settings);
@@ -361,18 +372,46 @@ class AppRouter {
         );
       case AppRouteName.loginWithEmailScreen:
         return MaterialPageRoute(
-          builder: (context) => BlocProvider(
-            create: (context) => getIt<LoginCubit>(),
-            child: const LoginWithEmailScreen(),
-          ),
+          builder: (context) {
+            if (!ApiEndpoint.hasValidBaseUrl) {
+              return const AppStartupErrorWidget(
+                errorMessage:
+                    'تعذر تهيئة عنوان الخادم الأساسي (API_BASE_URL). يرجى التأكد من تكوين بيئة البناء باستخدام --dart-define=API_BASE_URL=<url>.',
+              );
+            }
+            try {
+              return BlocProvider(
+                create: (context) => getIt<LoginCubit>(),
+                child: const LoginWithEmailScreen(),
+              );
+            } catch (e) {
+              return AppStartupErrorWidget(
+                errorMessage: 'تعذر تهيئة نموذج تسجيل الدخول: $e',
+              );
+            }
+          },
           settings: settings,
         );
       case AppRouteName.loginWithPhoneScreen:
         return MaterialPageRoute(
-          builder: (context) => BlocProvider(
-            create: (context) => getIt<LoginCubit>(),
-            child: const LoginWithPhoneScreen(),
-          ),
+          builder: (context) {
+            if (!ApiEndpoint.hasValidBaseUrl) {
+              return const AppStartupErrorWidget(
+                errorMessage:
+                    'تعذر تهيئة عنوان الخادم الأساسي (API_BASE_URL). يرجى التأكد من تكوين بيئة البناء باستخدام --dart-define=API_BASE_URL=<url>.',
+              );
+            }
+            try {
+              return BlocProvider(
+                create: (context) => getIt<LoginCubit>(),
+                child: const LoginWithPhoneScreen(),
+              );
+            } catch (e) {
+              return AppStartupErrorWidget(
+                errorMessage: 'تعذر تهيئة نموذج تسجيل الدخول: $e',
+              );
+            }
+          },
           settings: settings,
         );
       case AppRouteName.resetPasswordWithEmailScreen:
@@ -596,6 +635,38 @@ class AppRouter {
               BlocProvider(create: (context) => SearchCubit<CashierEntity>()),
             ],
             child: const CashiersManagementScreen(),
+          ),
+          settings: settings,
+        );
+      case AppRouteName.datedShiftAssignmentScreen:
+        String? branchBusinessDate;
+        final args = settings.arguments;
+        if (args is String && args.trim().isNotEmpty) {
+          branchBusinessDate = args.trim();
+        } else if (args is Map) {
+          branchBusinessDate = (args['branchBusinessDate'] ??
+                  args['businessDate'] ??
+                  args['date'])
+              ?.toString();
+        }
+        if ((branchBusinessDate == null || branchBusinessDate.isEmpty) &&
+            getIt.isRegistered<SharedPreferencesHelper>()) {
+          try {
+            final prefs = getIt<SharedPreferencesHelper>();
+            branchBusinessDate = prefs.getString('branch_business_date') ??
+                prefs.getString('business_date') ??
+                prefs.getString('workday_date');
+          } catch (_) {}
+        }
+        if (branchBusinessDate == null || branchBusinessDate.isEmpty) {
+          final riyadhNow = DateTime.now().toUtc().add(const Duration(hours: 3));
+          branchBusinessDate =
+              "${riyadhNow.year}-${riyadhNow.month.toString().padLeft(2, '0')}-${riyadhNow.day.toString().padLeft(2, '0')}";
+        }
+        return MaterialPageRoute(
+          builder: (context) => DatedShiftAssignmentScreen(
+            dio: getIt.isRegistered<Dio>() ? getIt<Dio>() : null,
+            branchBusinessDate: branchBusinessDate,
           ),
           settings: settings,
         );
@@ -832,6 +903,19 @@ class AppRouter {
             child: const CustodyScreen(),
           ),
         );
+      case AppRouteName.accountStatementScreen:
+        return MaterialPageRoute(
+          builder: (context) => MultiBlocProvider(
+            providers: [
+              BlocProvider(create: (context) => PagingCubit(totalSteps: 2)),
+              BlocProvider(
+                create: (context) =>
+                    getIt<GetPersonalBalanceTransactionsCubit>(),
+              ),
+            ],
+            child: const SeeAllPersonalCustodyActivities(),
+          ),
+        );
       case AppRouteName.custodyRequestSuccessScreen:
         return MaterialPageRoute(
           builder: (context) => const CustodyRequestSuccessScreen(),
@@ -1017,6 +1101,7 @@ class AppRouter {
         final handovers = args['handovers'] as List<HandoverDetailsEntity>;
         final managerName = args['managerName'] as String;
         final managerCubit = args['managerCubit'] as ManagerShiftCubit;
+        final serverCanEnd = args['serverCanEnd'] as bool? ?? managerCubit.managerShift.canEnd;
 
         return MaterialPageRoute(
           builder: (context) => MultiBlocProvider(
@@ -1032,13 +1117,14 @@ class AppRouter {
                 create: (_) => getIt<EndAndUpdateManagerShiftCubit>(),
               ),
               BlocProvider(
-                create: (_) => getIt<FinalDailyCloseCubit>()..getDailyClose(),
+                create: (_) => getIt<FinalDailyCloseCubit>()..getDailyClose(managerWorkdayId: managerCubit.managerShift.shift.id),
               ),
               BlocProvider.value(value: managerCubit),
             ],
             child: EndManagerShiftScreen(
               handovers: handovers,
               managerName: managerName,
+              serverCanEnd: serverCanEnd,
             ),
           ),
         );
@@ -1054,7 +1140,7 @@ class AppRouter {
                 create: (_) => getIt<EndAndUpdateManagerShiftCubit>(),
               ),
               BlocProvider(
-                create: (_) => getIt<FinalDailyCloseCubit>()..getDailyClose(),
+                create: (_) => getIt<FinalDailyCloseCubit>()..getDailyClose(managerWorkdayId: args['manager_workday_id'] as String? ?? managerCubit.managerShift.shift.id),
               ),
               BlocProvider.value(value: managerCubit),
             ],
